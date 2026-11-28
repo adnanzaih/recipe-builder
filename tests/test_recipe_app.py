@@ -1,0 +1,63 @@
+from io import BytesIO
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from PIL import Image
+from streamlit.testing.v1 import AppTest
+
+from recipe_storage import list_recipes
+
+
+class RecipeAppTests(unittest.TestCase):
+    def test_manual_recipe_appears_as_a_compact_collection_card(self) -> None:
+        app_path = Path(__file__).parents[1] / "app.py"
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            database = Path(temporary_directory) / "recipes.db"
+            with patch.dict(os.environ, {"RECIPE_DB_PATH": str(database)}):
+                app = AppTest.from_file(str(app_path)).run()
+                app.segmented_control(key="main_view").set_value("Add a recipe").run()
+                app.segmented_control(key="add_recipe_mode").set_value(
+                    "Enter manually"
+                ).run()
+                app.segmented_control(key="photo_source_manual_0").set_value(
+                    "Choose from library"
+                ).run()
+                cover = BytesIO()
+                Image.new("RGB", (40, 30), "red").save(cover, format="PNG")
+                app.file_uploader[0].upload("cover.png", cover.getvalue()).run()
+                app.text_input[0].set_value("Tomato soup")
+                app.text_input[1].set_value("https://example.com/soup")
+                app.text_area[0].set_value("2 cups tomatoes\n1 tsp salt")
+                app.text_area[1].set_value("Simmer gently")
+                app.text_area[2].set_value("Use ripe tomatoes")
+                app.form_submit_button[0].click().run()
+                saved_recipe = list_recipes(database)[0]
+                app.get_by_key("view_1").click().run()
+
+                self.assertEqual(len(app.exception), 0)
+                self.assertTrue(saved_recipe["photo"].startswith(b"\xff\xd8"))
+                self.assertIn(
+                    "Tomato soup",
+                    [item.value for item in app.subheader],
+                )
+                self.assertIn("- 2 cups tomatoes", [item.value for item in app.markdown])
+                self.assertIn("1. Simmer gently", [item.value for item in app.markdown])
+                self.assertIn("Use ripe tomatoes", [item.value for item in app.markdown])
+                self.assertEqual(
+                    [item.url for item in app.link_button],
+                    ["https://example.com/soup"],
+                )
+                app.get_by_key("close_recipe_1").click().run()
+                self.assertEqual(len(app.exception), 0)
+                self.assertNotIn(
+                    "Tomato soup",
+                    [item.value for item in app.subheader],
+                )
+                self.assertIsNotNone(app.get_by_key("view_1"))
+
+
+if __name__ == "__main__":
+    unittest.main()
