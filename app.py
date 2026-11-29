@@ -809,8 +809,9 @@ def _render_add_recipe() -> None:
     if "draft_recipe" in st.session_state:
         st.subheader("Review and edit")
         st.caption(
-            "Extraction fills in the recipe name and ingredients. Add directions, "
-            "notes, a separate cover picture, or a reference link yourself."
+            "Extraction fills in the recipe name, ingredients, and visible directions. "
+            "Add or correct directions, notes, a separate cover picture, or a reference "
+            "link yourself."
         )
         _editor(
             cast(dict[str, object], st.session_state["draft_recipe"]),

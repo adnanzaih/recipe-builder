@@ -49,6 +49,47 @@ class RecipeAppTests(unittest.TestCase):
                 )
                 self.assertFalse(app.button[0].disabled)
 
+    @patch("recipe_extraction.extract_recipe")
+    def test_extracted_directions_are_prefilled_for_review(
+        self,
+        extract_recipe_mock,
+    ) -> None:
+        app_path = Path(__file__).parents[1] / "app.py"
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            database = Path(temporary_directory) / "recipes.db"
+            environment = {
+                "RECIPE_DB_PATH": str(database),
+                "OPENAI_API_KEY": "test-key",
+            }
+            with patch.dict(os.environ, environment):
+                app = _recipe_app(app_path, database)
+                app.segmented_control(key="main_view").set_value("Add a recipe").run()
+                app.segmented_control(key="add_recipe_mode").set_value(
+                    "Choose photos"
+                ).run()
+                photo = BytesIO()
+                Image.new("RGB", (40, 30), "red").save(photo, format="PNG")
+                app.file_uploader[0].upload("page.png", photo.getvalue()).run()
+                extract_recipe_mock.return_value = {
+                    "title": "Herb Bread",
+                    "ingredients": ["2 cups flour"],
+                    "directions": ["Mix the ingredients.", "Bake until golden."],
+                }
+
+                app.button[0].click().run()
+
+                directions = next(
+                    widget
+                    for widget in app.text_area
+                    if widget.label.startswith("Directions (optional)")
+                )
+                self.assertEqual(len(app.exception), 0)
+                self.assertEqual(
+                    directions.value,
+                    "Mix the ingredients.\nBake until golden.",
+                )
+                extract_recipe_mock.assert_called_once()
+
     def test_manual_recipe_appears_as_a_compact_collection_card(self) -> None:
         app_path = Path(__file__).parents[1] / "app.py"
         with tempfile.TemporaryDirectory() as temporary_directory:

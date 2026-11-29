@@ -27,6 +27,10 @@ class RecipeExtractionTests(unittest.TestCase):
                     "notes": "",
                 },
             ],
+            "directions": [
+                "Combine the ingredients.",
+                "Bake until golden.",
+            ],
         }
         client = openai_factory.return_value
         client.chat.completions.create.return_value.choices[0].message.content = (
@@ -44,10 +48,18 @@ class RecipeExtractionTests(unittest.TestCase):
             recipe["ingredients"],
             ["2 cups flour (sifted)", "1 cup milk"],
         )
-        self.assertEqual(set(recipe), {"title", "ingredients"})
+        self.assertEqual(
+            recipe["directions"],
+            ["Combine the ingredients.", "Bake until golden."],
+        )
+        self.assertEqual(set(recipe), {"title", "ingredients", "directions"})
         request = client.chat.completions.create.call_args.kwargs
         schema = request["response_format"]["json_schema"]["schema"]
-        self.assertEqual(set(schema["properties"]), {"title", "ingredients"})
+        self.assertEqual(
+            set(schema["properties"]),
+            {"title", "ingredients", "directions"},
+        )
+        self.assertIn("directions", schema["required"])
         self.assertEqual(request["model"], "gpt-4o-mini")
         user_content = request["messages"][1]["content"]
         self.assertEqual(len(user_content), 3)
@@ -60,6 +72,30 @@ class RecipeExtractionTests(unittest.TestCase):
         self.assertTrue(
             all(url.startswith("data:image/jpeg;base64,") for url in image_urls)
         )
+
+    @patch("recipe_extraction.OpenAI")
+    def test_returns_empty_directions_when_images_have_no_visible_steps(
+        self,
+        openai_factory,
+    ) -> None:
+        client = openai_factory.return_value
+        client.chat.completions.create.return_value.choices[0].message.content = (
+            json.dumps(
+                {
+                    "title": "Fruit Salad",
+                    "ingredients": [],
+                    "directions": [],
+                }
+            )
+        )
+
+        recipe = extract_recipe(
+            images=[b"recipe page"],
+            api_key="test-key",
+            model="gpt-4o-mini",
+        )
+
+        self.assertEqual(recipe["directions"], [])
 
     @patch("recipe_extraction.OpenAI")
     def test_requires_at_least_one_image(self, openai_factory) -> None:

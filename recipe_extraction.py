@@ -8,6 +8,7 @@ from openai import OpenAI
 class ExtractedRecipe(TypedDict):
     title: str
     ingredients: list[str]
+    directions: list[str]
 
 
 RECIPE_SCHEMA = {
@@ -28,8 +29,12 @@ RECIPE_SCHEMA = {
                 "additionalProperties": False,
             },
         },
+        "directions": {
+            "type": "array",
+            "items": {"type": "string"},
+        },
     },
-    "required": ["title", "ingredients"],
+    "required": ["title", "ingredients", "directions"],
     "additionalProperties": False,
 }
 
@@ -67,12 +72,13 @@ def extract_recipe(
                 "role": "system",
                 "content": (
                     "The images show pages or sections of one recipe. Use all of them "
-                    "together. Transcribe only the recipe title and ingredients, "
-                    "combining ingredients across pages in source order and omitting "
-                    "obvious duplicates repeated at page boundaries. Preserve the "
-                    "source's measurements and wording. Never guess missing or unclear "
-                    "ingredients. Do not extract directions, notes, yield, or times. "
-                    "Return the requested schema."
+                    "together. Transcribe the recipe title, ingredients, and any visible "
+                    "directions or instructions. Combine content across images in input "
+                    "order, omitting obvious duplicates repeated at page boundaries. "
+                    "Preserve the source's measurements and wording. Return directions "
+                    "as ordered individual steps, or an empty list if none are visible. "
+                    "Never guess missing or unclear content. Do not extract notes, yield, "
+                    "or times. Return the requested schema."
                 ),
             },
             {
@@ -82,7 +88,9 @@ def extract_recipe(
                         "type": "text",
                         "text": (
                             "These images are parts of one recipe. Extract its title "
-                            "and combine all of its ingredients."
+                            "and combine all ingredients. Transcribe any visible "
+                            "directions or steps in order; use an empty list if there "
+                            "are none."
                         ),
                     },
                     *[
@@ -107,4 +115,5 @@ def extract_recipe(
     return {
         "title": result["title"],
         "ingredients": ingredients,
+        "directions": result["directions"],
     }
