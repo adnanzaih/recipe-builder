@@ -3,11 +3,18 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from recipe_auth import hash_password, verify_password
 from recipe_storage import (
+    clear_login_failures,
+    create_initial_admin,
+    create_user,
     delete_recipe,
     get_recipe,
+    get_user_auth_record,
     initialize_database,
     list_recipes,
+    list_users,
+    record_failed_login,
     save_recipe,
 )
 
@@ -124,6 +131,52 @@ class RecipeStorageTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "HTTP or HTTPS"):
             save_recipe(recipe, path=self.database)
+
+    def test_user_credentials_are_stored_in_a_separate_table(self) -> None:
+        owner_hash = hash_password("correct horse battery")
+        owner_id = create_initial_admin("Owner", owner_hash, self.database)
+        user_hash = hash_password("another strong passphrase")
+        user_id = create_user("Family", user_hash, self.database)
+
+        owner = get_user_auth_record("owner", self.database)
+        family = get_user_auth_record("FAMILY", self.database)
+        self.assertEqual(owner["id"], owner_id)
+        self.assertTrue(owner["is_admin"])
+        self.assertEqual(owner["password_hash"], owner_hash)
+        self.assertEqual(family["id"], user_id)
+        self.assertFalse(family["is_admin"])
+        self.assertTrue(verify_password("another strong passphrase", family["password_hash"]))
+        self.assertEqual(
+            [user["username"] for user in list_users(self.database)],
+            ["family", "owner"],
+        )
+        connection = sqlite3.connect(self.database)
+        try:
+            recipe_columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(recipes)")
+            }
+            user_columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(users)")
+            }
+        finally:
+            connection.close()
+        self.assertNotIn("password_hash", recipe_columns)
+        self.assertIn("password_hash", user_columns)
+
+    def test_initial_owner_is_one_time_and_failed_logins_lock_account(self) -> None:
+        password_hash = hash_password("correct horse battery")
+        owner_id = create_initial_admin("owner", password_hash, self.database)
+        with self.assertRaisesRegex(ValueError, "already been completed"):
+            create_initial_admin("second", password_hash, self.database)
+
+        for _ in range(5):
+            record_failed_login(owner_id, self.database)
+        account = get_user_auth_record("owner", self.database)
+        self.assertGreater(account["locked_until"], 0)
+        self.assertEqual(account["failed_login_attempts"], 0)
+
+        clear_login_failures(owner_id, self.database)
+        self.assertEqual(get_user_auth_record("owner", self.database)["locked_until"], 0)
 
 
 if __name__ == "__main__":

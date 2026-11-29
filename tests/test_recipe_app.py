@@ -8,7 +8,21 @@ from unittest.mock import patch
 from PIL import Image
 from streamlit.testing.v1 import AppTest
 
-from recipe_storage import list_recipes
+from recipe_auth import hash_password
+from recipe_storage import (
+    create_initial_admin,
+    get_user_auth_record,
+    initialize_database,
+    list_recipes,
+)
+
+
+TEST_PASSWORD = "correct horse battery"
+
+
+def _recipe_app(app_path: Path, database: Path) -> AppTest:
+    initialize_database(database)
+    return AppTest.from_file(str(app_path)).run()
 
 
 class RecipeAppTests(unittest.TestCase):
@@ -17,7 +31,7 @@ class RecipeAppTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary_directory:
             database = Path(temporary_directory) / "recipes.db"
             with patch.dict(os.environ, {"RECIPE_DB_PATH": str(database)}):
-                app = AppTest.from_file(str(app_path)).run()
+                app = _recipe_app(app_path, database)
                 app.segmented_control(key="main_view").set_value("Add a recipe").run()
                 app.segmented_control(key="add_recipe_mode").set_value(
                     "Choose photos"
@@ -40,7 +54,7 @@ class RecipeAppTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary_directory:
             database = Path(temporary_directory) / "recipes.db"
             with patch.dict(os.environ, {"RECIPE_DB_PATH": str(database)}):
-                app = AppTest.from_file(str(app_path)).run()
+                app = _recipe_app(app_path, database)
                 app.segmented_control(key="main_view").set_value("Add a recipe").run()
                 app.segmented_control(key="add_recipe_mode").set_value(
                     "Enter manually"
@@ -73,6 +87,10 @@ class RecipeAppTests(unittest.TestCase):
                     [item.url for item in app.link_button],
                     ["https://example.com/soup"],
                 )
+                self.assertIn(
+                    "Choose Messages in the iPhone share sheet.",
+                    [item.value for item in app.caption],
+                )
                 app.get_by_key("close_recipe_1").click().run()
                 self.assertEqual(len(app.exception), 0)
                 self.assertNotIn(
@@ -80,6 +98,48 @@ class RecipeAppTests(unittest.TestCase):
                     [item.value for item in app.subheader],
                 )
                 self.assertIsNotNone(app.get_by_key("view_1"))
+
+    def test_settings_are_available_without_sign_in(self) -> None:
+        app_path = Path(__file__).parents[1] / "app.py"
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            database = Path(temporary_directory) / "recipes.db"
+            with patch.dict(os.environ, {"RECIPE_DB_PATH": str(database)}):
+                app = _recipe_app(app_path, database)
+                app.segmented_control(key="main_view").set_value("Settings").run()
+                self.assertEqual(len(app.exception), 0)
+                self.assertIn("Settings", [item.value for item in app.header])
+                self.assertNotIn(
+                    "New username",
+                    [item.label for item in app.text_input],
+                )
+
+    def test_app_opens_without_account_or_setup_token(self) -> None:
+        app_path = Path(__file__).parents[1] / "app.py"
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            database = Path(temporary_directory) / "recipes.db"
+            with patch.dict(os.environ, {"RECIPE_DB_PATH": str(database)}):
+                app = AppTest.from_file(str(app_path)).run()
+                self.assertEqual(len(app.exception), 0)
+                self.assertIn("Recipe Binder", [item.value for item in app.title])
+                self.assertFalse(
+                    any(
+                        "Authentication is disabled" in item.value
+                        for item in app.warning
+                    )
+                )
+
+    def test_existing_account_does_not_gate_app(self) -> None:
+        app_path = Path(__file__).parents[1] / "app.py"
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            database = Path(temporary_directory) / "recipes.db"
+            with patch.dict(os.environ, {"RECIPE_DB_PATH": str(database)}):
+                initialize_database(database)
+                create_initial_admin("owner", hash_password(TEST_PASSWORD), database)
+                app = _recipe_app(app_path, database)
+
+                self.assertEqual(len(app.exception), 0)
+                self.assertIn("Recipe Binder", [item.value for item in app.title])
+                self.assertIsNotNone(get_user_auth_record("owner", database))
 
 
 if __name__ == "__main__":

@@ -1,10 +1,13 @@
 import json
 import os
 import sqlite3
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator, TypedDict
 from urllib.parse import urlsplit
+
+from recipe_auth import normalize_username
 
 
 class Recipe(TypedDict):
@@ -14,6 +17,18 @@ class Recipe(TypedDict):
     notes: str
     reference_link: str
     photo: bytes | None
+
+
+class User(TypedDict):
+    id: int
+    username: str
+    is_admin: bool
+
+
+class UserAuthRecord(User):
+    password_hash: str
+    failed_login_attempts: int
+    locked_until: float
 
 
 DEFAULT_DATABASE_PATH = Path(__file__).parent / "data" / "recipes.db"
@@ -57,6 +72,32 @@ def initialize_database(path: Path | None = None) -> None:
             )
             """
         )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                password_hash TEXT NOT NULL,
+                is_admin INTEGER NOT NULL DEFAULT 0 CHECK (is_admin IN (0, 1)),
+                failed_login_attempts INTEGER NOT NULL DEFAULT 0,
+                locked_until REAL NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        user_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(users)").fetchall()
+        }
+        if "failed_login_attempts" not in user_columns:
+            connection.execute(
+                "ALTER TABLE users ADD COLUMN failed_login_attempts "
+                "INTEGER NOT NULL DEFAULT 0"
+            )
+        if "locked_until" not in user_columns:
+            connection.execute(
+                "ALTER TABLE users ADD COLUMN locked_until REAL NOT NULL DEFAULT 0"
+            )
         columns = {
             row["name"]
             for row in connection.execute("PRAGMA table_info(recipes)").fetchall()
@@ -67,6 +108,152 @@ def initialize_database(path: Path | None = None) -> None:
             )
         if "photo" not in columns:
             connection.execute("ALTER TABLE recipes ADD COLUMN photo BLOB")
+
+
+def user_count(path: Path | None = None) -> int:
+    with _database(path or database_path()) as connection:
+        row = connection.execute("SELECT COUNT(*) AS count FROM users").fetchone()
+    return int(row["count"])
+
+
+def create_initial_admin(
+    username: str,
+    password_hash: str,
+    path: Path | None = None,
+) -> int:
+    normalized_username = normalize_username(username)
+    with _database(path or database_path()) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if connection.execute("SELECT 1 FROM users LIMIT 1").fetchone():
+            raise ValueError("Initial account setup has already been completed.")
+        cursor = connection.execute(
+            """
+            INSERT INTO users (username, password_hash, is_admin)
+            VALUES (?, ?, 1)
+            """,
+            (normalized_username, password_hash),
+        )
+        return int(cursor.lastrowid)
+
+
+def create_user(
+    username: str,
+    password_hash: str,
+    path: Path | None = None,
+) -> int:
+    normalized_username = normalize_username(username)
+    try:
+        with _database(path or database_path()) as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO users (username, password_hash)
+                VALUES (?, ?)
+                """,
+                (normalized_username, password_hash),
+            )
+            return int(cursor.lastrowid)
+    except sqlite3.IntegrityError as error:
+        raise ValueError("That username is already in use.") from error
+
+
+def get_user_auth_record(
+    username: str,
+    path: Path | None = None,
+) -> UserAuthRecord | None:
+    try:
+        normalized_username = normalize_username(username)
+    except ValueError:
+        return None
+
+    with _database(path or database_path()) as connection:
+        row = connection.execute(
+            """
+            SELECT id, username, is_admin, password_hash,
+                   failed_login_attempts, locked_until
+            FROM users
+            WHERE username = ?
+            """,
+            (normalized_username,),
+        ).fetchone()
+    if row is None:
+        return None
+    return {
+        "id": int(row["id"]),
+        "username": str(row["username"]),
+        "is_admin": bool(row["is_admin"]),
+        "password_hash": str(row["password_hash"]),
+        "failed_login_attempts": int(row["failed_login_attempts"]),
+        "locked_until": float(row["locked_until"]),
+    }
+
+
+def record_failed_login(user_id: int, path: Path | None = None) -> None:
+    with _database(path or database_path()) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT failed_login_attempts, locked_until FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        if row is None or float(row["locked_until"]) > time.time():
+            return
+
+        failures = int(row["failed_login_attempts"]) + 1
+        if failures >= 5:
+            connection.execute(
+                """
+                UPDATE users
+                SET failed_login_attempts = 0, locked_until = ?
+                WHERE id = ?
+                """,
+                (time.time() + 15 * 60, user_id),
+            )
+        else:
+            connection.execute(
+                "UPDATE users SET failed_login_attempts = ? WHERE id = ?",
+                (failures, user_id),
+            )
+
+
+def clear_login_failures(user_id: int, path: Path | None = None) -> None:
+    with _database(path or database_path()) as connection:
+        connection.execute(
+            """
+            UPDATE users
+            SET failed_login_attempts = 0, locked_until = 0
+            WHERE id = ?
+            """,
+            (user_id,),
+        )
+
+
+def get_user(user_id: int, path: Path | None = None) -> User | None:
+    with _database(path or database_path()) as connection:
+        row = connection.execute(
+            "SELECT id, username, is_admin FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    return {
+        "id": int(row["id"]),
+        "username": str(row["username"]),
+        "is_admin": bool(row["is_admin"]),
+    }
+
+
+def list_users(path: Path | None = None) -> list[User]:
+    with _database(path or database_path()) as connection:
+        rows = connection.execute(
+            "SELECT id, username, is_admin FROM users ORDER BY username COLLATE NOCASE"
+        ).fetchall()
+    return [
+        {
+            "id": int(row["id"]),
+            "username": str(row["username"]),
+            "is_admin": bool(row["is_admin"]),
+        }
+        for row in rows
+    ]
 
 
 def list_recipes(path: Path | None = None) -> list[dict[str, object]]:

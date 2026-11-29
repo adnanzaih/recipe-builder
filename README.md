@@ -24,9 +24,15 @@ OPENAI_MODEL = "gpt-4o-mini"
 
 On the iPhone, visit `https://<home-computer-LAN-IP>:8501` while connected to the same Wi-Fi. Allow the host computer's firewall to accept connections on port 8501 from your private home network. Keep the computer and Streamlit process running while using the app. Do not expose this port to the public internet.
 
+To share a recipe from iPhone, open its details, tap **Share recipe**, then choose **Messages** from the iOS share sheet. The recipe text is prefilled; select recipients and send it yourself. This requires a browser that supports Web Share, such as Safari on a current iPhone, over HTTPS.
+
 The recipe database defaults to `data/recipes.db` beside the app. Set `RECIPE_DB_PATH` to choose another local path. Keep a separate backup of this file if you want to preserve your recipes when changing computers.
 
 For iPhone camera access, serve the app over HTTPS with a certificate trusted by the iPhone. The certificate must cover the host name or LAN IP you use from Safari. Install and trust its certificate authority on the iPhone. The certificate/key files are local and ignored by Git. If your certificate files use different paths, update the two Streamlit flags.
+
+## Access and accounts
+
+Authentication is disabled; no account or setup token is needed. Existing records in the `users` table are left in the database but are not used to restrict access. Anyone who can reach the app can view, add, edit, or delete recipes. If the app is reachable through a public hostname, protect it with access controls on the reverse proxy or a VPN.
 
 ## Photo extraction and privacy
 
@@ -36,4 +42,4 @@ The app stores recipes and the API key on the home-network computer, not on the 
 
 ## Content safety
 
-Recipe text is treated as data: HTML and Markdown formatting are escaped before it is displayed, reference links must be absolute HTTP(S) URLs, and the app does not execute recipe contents. Cover images are restricted to JPEG, PNG, and WebP and re-encoded as JPEG before storage. Database queries use bound parameters. The app does not include sign-in, so keep it restricted to your trusted home network and do not expose its port to the public internet.
+Recipe text is treated as data: HTML and Markdown formatting are escaped before it is displayed, reference links must be absolute HTTP(S) URLs, and the app does not execute recipe contents. Cover images are restricted to JPEG, PNG, and WebP and re-encoded as JPEG before storage. Database queries use bound parameters. Use HTTPS for remote access and keep the Streamlit port restricted to your reverse proxy or trusted network.
