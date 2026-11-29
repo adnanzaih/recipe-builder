@@ -6,6 +6,7 @@ from openai import OpenAIError
 
 from recipe_extraction import extract_recipe
 from recipe_images import (
+    MAX_RECIPE_PHOTO_BYTES,
     normalize_recipe_photo,
     recipe_thumbnail,
 )
@@ -424,29 +425,32 @@ def _render_add_recipe() -> None:
     st.header("Add a recipe", icon=":material/add_circle:")
     entry_mode = st.segmented_control(
         "Choose how to add it",
-        ("Take a photo", "Choose a photo", "Enter manually"),
+        ("Take a photo", "Choose photos", "Enter manually"),
         default="Take a photo",
         key="add_recipe_mode",
     )
 
-    image = None
+    scan_files = []
     if entry_mode == "Take a photo":
         st.caption(
             "Center the recipe in the frame. Camera access requires HTTPS in most "
             "mobile browsers."
         )
-        image = st.camera_input("Take a recipe photo", key="recipe_camera")
-    elif entry_mode == "Choose a photo":
+        camera_image = st.camera_input("Take a recipe photo", key="recipe_camera")
+        if camera_image is not None:
+            scan_files = [camera_image]
+    elif entry_mode == "Choose photos":
         st.caption(
-            "Choose a clear, well-lit image of the recipe. It is sent to OpenAI "
-            "for extraction and is not saved with the recipe."
+            "Select all recipe pages in the photo picker. The images are sent "
+            "together for one extraction and are not saved with the recipe."
         )
-        image = st.file_uploader(
-            "Choose a recipe image",
+        scan_files = st.file_uploader(
+            "Choose recipe photos",
             type=["jpg", "jpeg", "png", "webp"],
+            accept_multiple_files=True,
             max_upload_size=20,
-            key="recipe_photo",
-        )
+            key="recipe_photos",
+        ) or []
     elif entry_mode == "Enter manually":
         manual_recipe: Recipe = {
             "title": "",
@@ -460,31 +464,48 @@ def _render_add_recipe() -> None:
         _editor(manual_recipe, key=f"manual_{generation}")
         return
 
-    scan_image = None
-    if image is not None:
-        try:
-            scan_image = normalize_recipe_photo(
-                image.getvalue(),
-                image.type or "",
-            )
-        except ValueError as error:
-            st.error(str(error))
+    scan_images = []
+    scan_ready = False
+    if scan_files:
+        total_size = sum(image.size for image in scan_files)
+        if total_size > MAX_RECIPE_PHOTO_BYTES:
+            st.error("The selected photos exceed the 20 MB combined limit.")
         else:
-            st.image(
-                scan_image,
-                caption="Recipe scan — used for extraction only",
-                alt="Recipe image selected for ingredient extraction",
-            )
-            st.caption(
-                f"{image.size / (1024 * 1024):.1f} MB · JPEG, PNG, and WebP supported"
-            )
+            scan_errors = []
+            with st.grid("auto", min_column_width=160, gap="small"):
+                for index, image in enumerate(scan_files, start=1):
+                    try:
+                        normalized_image = normalize_recipe_photo(
+                            image.getvalue(),
+                            image.type or "",
+                        )
+                    except ValueError as error:
+                        scan_errors.append(f"Photo {index}: {error}")
+                        continue
+                    scan_images.append(normalized_image)
+                    st.image(
+                        normalized_image,
+                        caption=f"Page {index}",
+                        alt=f"Recipe page {index} for extraction",
+                        width="stretch",
+                    )
+
+            if scan_errors:
+                st.error("\n".join(scan_errors))
+            else:
+                scan_ready = bool(scan_images)
+                st.caption(
+                    f"{len(scan_images)} photo"
+                    f"{'s' if len(scan_images) != 1 else ''} selected · "
+                    f"{total_size / (1024 * 1024):.1f} MB total · 20 MB maximum"
+                )
 
     if st.button(
         "Extract recipe",
         type="primary",
         icon=":material/auto_awesome:",
         width="stretch",
-        disabled=scan_image is None,
+        disabled=not scan_ready,
     ):
         api_key = _get_openai_key()
         if not api_key:
@@ -493,11 +514,11 @@ def _render_add_recipe() -> None:
                 "computer, or add it to .streamlit/secrets.toml."
             )
         else:
-            with st.spinner("Reading the recipe…"):
+            photo_label = "photo" if len(scan_images) == 1 else "photos"
+            with st.spinner(f"Reading {len(scan_images)} {photo_label}…"):
                 try:
                     st.session_state["draft_recipe"] = extract_recipe(
-                        image=scan_image,
-                        mime_type="image/jpeg",
+                        images=scan_images,
                         api_key=api_key,
                         model=_get_openai_model(),
                     )

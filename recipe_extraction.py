@@ -42,12 +42,14 @@ def _format_ingredient(item: dict[str, str]) -> str:
 
 
 def extract_recipe(
-    image: bytes,
-    mime_type: str,
+    images: list[bytes],
     api_key: str,
     model: str,
 ) -> ExtractedRecipe:
-    encoded_image = base64.b64encode(image).decode("ascii")
+    if not images:
+        raise ValueError("Choose at least one recipe image.")
+
+    encoded_images = [base64.b64encode(image).decode("ascii") for image in images]
     client = OpenAI(api_key=api_key)
     response = client.chat.completions.create(
         model=model,
@@ -64,23 +66,35 @@ def extract_recipe(
             {
                 "role": "system",
                 "content": (
-                    "Transcribe only the recipe title and ingredients visible in the "
-                    "image. Preserve the source's measurements and wording. Never "
-                    "guess missing or unclear ingredients. Do not extract directions, "
-                    "notes, yield, or times. Return the requested schema."
+                    "The images show pages or sections of one recipe. Use all of them "
+                    "together. Transcribe only the recipe title and ingredients, "
+                    "combining ingredients across pages in source order and omitting "
+                    "obvious duplicates repeated at page boundaries. Preserve the "
+                    "source's measurements and wording. Never guess missing or unclear "
+                    "ingredients. Do not extract directions, notes, yield, or times. "
+                    "Return the requested schema."
                 ),
             },
             {
                 "role": "user",
                 "content": [
-                    {"type": "text", "text": "Extract the recipe title and ingredients."},
                     {
-                        "type": "image_url",
-                        "image_url": {
-                            "url": f"data:{mime_type};base64,{encoded_image}",
-                            "detail": "high",
-                        },
+                        "type": "text",
+                        "text": (
+                            "These images are parts of one recipe. Extract its title "
+                            "and combine all of its ingredients."
+                        ),
                     },
+                    *[
+                        {
+                            "type": "image_url",
+                            "image_url": {
+                                "url": f"data:image/jpeg;base64,{encoded_image}",
+                                "detail": "high",
+                            },
+                        }
+                        for encoded_image in encoded_images
+                    ],
                 ],
             },
         ],

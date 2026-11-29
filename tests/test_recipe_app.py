@@ -12,6 +12,29 @@ from recipe_storage import list_recipes
 
 
 class RecipeAppTests(unittest.TestCase):
+    def test_photo_picker_accepts_multiple_recipe_pages(self) -> None:
+        app_path = Path(__file__).parents[1] / "app.py"
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            database = Path(temporary_directory) / "recipes.db"
+            with patch.dict(os.environ, {"RECIPE_DB_PATH": str(database)}):
+                app = AppTest.from_file(str(app_path)).run()
+                app.segmented_control(key="main_view").set_value("Add a recipe").run()
+                app.segmented_control(key="add_recipe_mode").set_value(
+                    "Choose photos"
+                ).run()
+                photo = BytesIO()
+                Image.new("RGB", (40, 30), "red").save(photo, format="PNG")
+                app.file_uploader[0].upload("page1.png", photo.getvalue())
+                app.file_uploader[0].upload("page2.png", photo.getvalue())
+                app.run()
+
+                self.assertEqual(len(app.exception), 0)
+                self.assertEqual(len(app.file_uploader[0].value), 2)
+                self.assertTrue(
+                    any("2 photos selected" in item.value for item in app.caption)
+                )
+                self.assertFalse(app.button[0].disabled)
+
     def test_manual_recipe_appears_as_a_compact_collection_card(self) -> None:
         app_path = Path(__file__).parents[1] / "app.py"
         with tempfile.TemporaryDirectory() as temporary_directory:
